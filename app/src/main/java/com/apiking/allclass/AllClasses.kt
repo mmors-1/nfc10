@@ -1,9 +1,10 @@
-package com.apiking.allclass
+package com.betterindustries.universalio.allclass
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -23,10 +24,11 @@ import android.util.Base64
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.RequiresPermission
+import com.betterindustries.universalio.util.CodeUtil
 //import com.ecorepg.sdk.RedPontisManager
 import com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen
 import com.topwise.cloudpos.aidl.smallscreen.BitmapAlign
-import com.topwise.cloudpos.aidl.smallscreen.ISmallScreenService
+//import com.topwise.cloudpos.aidl.smallscreen.ISmallScreenService
 import com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode
 import com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +41,17 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URL
+import java.net.URLDecoder
 import java.util.UUID
 import kotlin.math.roundToInt
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.app.AlertDialog
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import com.betterindustries.universalio.MainActivity
 
 inline fun <reified T> T.logi(message: String) = Log.i(T::class.java.simpleName, message)
 inline fun <reified T> T.logerror(message: String) = Log.e(T::class.java.simpleName, message)
@@ -60,13 +71,15 @@ class AllClasses(private val context: Context
     private lateinit var workerThread: Thread
     private var readBufferPosition = 0
     private val readBuffer = ByteArray(1024)
-    private val rpm = RedPontisManager()
+//    private val rpm = RedPontisManager()
 
     // ============================================
     // ** NEW FOR MINI SCREEN **
     // ============================================
-    private var smallScreenService: ISmallScreenService? = null
+    private var smallScreenService = true
     private var isBound = false
+    private var smallScreen: Any? = null
+    private var supportsSmallScreen = true
     private var hasMiniScreen: Boolean? = null  // null = not checked yet, true/false = cached result
 
     // ============================================
@@ -74,13 +87,31 @@ class AllClasses(private val context: Context
     // ============================================
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            smallScreenService = ISmallScreenService.Stub.asInterface(service)
-            isBound = true
-            logi("Small screen service connected")
+            try {
+                // Get the DeviceServiceManager instance
+                val deviceServiceManager = Class.forName("com.topwise.cloudpos.service.DeviceServiceManager")
+                    .getMethod("getInstance")
+                    .invoke(null)
+                
+                // Get the small screen interface
+                smallScreen = deviceServiceManager.javaClass
+                    .getMethod("getSmallScreenManager")
+                    .invoke(deviceServiceManager)
+                
+                smallScreenService = true
+                isBound = true
+                logi("Small screen service connected and interface obtained")
+            } catch (e: Exception) {
+                logerror("Failed to get small screen interface: ${e.message}")
+                smallScreen = null
+                smallScreenService = false
+                isBound = false
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            smallScreenService = null
+            smallScreen = null
+            smallScreenService = false
             isBound = false
             logi("Small screen service disconnected")
         }
@@ -135,22 +166,28 @@ class AllClasses(private val context: Context
                 val text = payload.getString("text")
                 showToast(text)
             }
+            "webview2" -> {
+                val text = payload.getString("url")
+                val pattern = payload.getString("pattern")
+                val action = payload.getString("action")
+                openWebView2(text,pattern,action)
+            }
             "printerBluetooth" ->{
                 val printerName = payload.getString("printername")
                 val base64 = payload.getString("base64")
 //                logi("printerName : $printerName && base64: $base64")
                 printDocumentBluetooth(printerName = printerName, base64 = base64)
             }
-            "payvisa" ->{
-                val amount = payload.getString("amount")
-                logi("monto obtenido $amount")
-                payVisa(amount = amount)
-            }
-            "toast" ->{
-                val text = payload.getString("text")
-                logi("Toast desde JS: $text")
-                showToast(text)
-            }
+//            "payvisa" ->{
+//                val amount = payload.getString("amount")
+//                logi("monto obtenido $amount")
+//                payVisa(amount = amount)
+//            }
+            // "toast" ->{
+            //     val text = payload.getString("text")
+            //     logi("Toast desde JS: $text")
+            //     showToast(text)
+            // }
             "printerPos" -> {
                 val base64 = payload.getString("base64")
                 val printerWidthMm = try {
@@ -248,7 +285,7 @@ class AllClasses(private val context: Context
             val resizedBitmap = prepareBitmapForPrinting(bitmap, printerWidthMm)
             val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
             // Aquí se imprime por POS la impresora
-            rpm.launchPrint(context = context, bmp = resizedBitmap)
+//            rpm.launchPrint(context = context, bmp = resizedBitmap)
 
             try {
                 // --- Start of new code ---
@@ -294,7 +331,7 @@ class AllClasses(private val context: Context
             val resizedBitmap = prepareBitmapForPrinting(bitmap, printerWidthMm)
             val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
             // Aquí se imprime por POS la impresora
-            rpm.launchPrint(context = context, bmp = resizedBitmap)
+//            rpm.launchPrint(context = context, bmp = resizedBitmap)
         } catch (e: Exception) {
             logerror("error locator automatic ${e.message}")
         }
@@ -389,6 +426,7 @@ class AllClasses(private val context: Context
     }
 
 
+    @RequiresPermission(Manifest.permission.BLUETOOTH)
     suspend fun printerDocumentBluetoothPDF2(printerName: String, url: String) {
         try {
             findBT(printerName)
@@ -766,7 +804,6 @@ class AllClasses(private val context: Context
         }
         
         return try {
-            val smallScreen = smallScreenService?.smallScreenInterface
             if (smallScreen == null) {
                 logerror("Small screen interface not available")
                 return false
@@ -778,9 +815,22 @@ class AllClasses(private val context: Context
             
             if (qrWidth <= 0 || qrHeight <= 0) {
                 try {
-                    val screenSize = smallScreen.smallScreenSize
-                    qrWidth = if (width <= 0) screenSize[0] else width
-                    qrHeight = if (height <= 0) screenSize[1] else height
+                    // Try to get screen size using reflection
+                    val screenSize = smallScreen?.let { screen ->
+                        val method = screen.javaClass.methods.find { 
+                            it.name == "getSmallScreenSize" && it.parameterTypes.isEmpty() 
+                        }
+                        method?.invoke(screen) as? IntArray
+                    }
+                    
+                    if (screenSize != null && screenSize.size >= 2) {
+                        qrWidth = if (width <= 0) screenSize[0] else width
+                        qrHeight = if (height <= 0) screenSize[1] else height
+                    } else {
+                        logerror("Invalid or null screen size returned, using defaults")
+                        qrWidth = 200
+                        qrHeight = 200
+                    }
                 } catch (e: Exception) {
                     logerror("Error getting screen size: ${e.message}")
                     // Use default values if we can't get the screen size
@@ -796,8 +846,27 @@ class AllClasses(private val context: Context
                 return false
             }
             
-            // Display the QR code
-            smallScreen.displayBitmap(qrCodeBitmap, BitmapAlign.BITMAP_ALIGN_CENTER)
+            // Display the QR code using reflection to call displayBitmap
+            smallScreen?.let { screen ->
+                try {
+                    val displayBitmapMethod = screen.javaClass.getMethod(
+                        "displayBitmap",
+                        android.graphics.Bitmap::class.java,
+                        Class.forName("com.topwise.cloudpos.aidl.smallscreen.BitmapAlign")
+                    )
+                    val bitmapAlign = Class.forName("com.topwise.cloudpos.aidl.smallscreen.BitmapAlign")
+                        .getField("BITMAP_ALIGN_CENTER")
+                        .get(null)
+                    
+                    displayBitmapMethod.invoke(screen, qrCodeBitmap, bitmapAlign)
+                } catch (e: Exception) {
+                    logerror("Error displaying QR code on small screen: ${e.message}")
+                    return false
+                }
+            } ?: run {
+                logerror("Small screen interface is null")
+                return false
+            }
             true
         } catch (e: Exception) {
             logerror("Error displaying QR code: ${e.message}")
@@ -824,14 +893,27 @@ class AllClasses(private val context: Context
         }
         
         return try {
-            val smallScreen = smallScreenService?.smallScreenInterface
             if (smallScreen == null) {
                 logerror("Small screen interface not available")
                 return false
             }
             
-            smallScreen.displayText(text, textSize, displayMode)
-            true
+            // Use reflection to call displayText
+            smallScreen?.let { screen ->
+                try {
+                    val displayTextMethod = screen.javaClass.getMethod(
+                        "displayText",
+                        String::class.java,
+                        Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize"),
+                        Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode")
+                    )
+                    displayTextMethod.invoke(screen, text, textSize, displayMode)
+                    true
+                } catch (e: Exception) {
+                    logerror("Error displaying text on mini screen: ${e.message}")
+                    false
+                }
+            } ?: false
         } catch (e: Exception) {
             logerror("Error displaying text on mini screen: ${e.message}")
             false
@@ -853,11 +935,37 @@ class AllClasses(private val context: Context
         }
         
         return try {
-            val smallScreen = smallScreenService?.smallScreenInterface
-            smallScreen?.displayText("", SmallScreenTextSize.TEXT_SIZE_NORMAL, 
-                                  SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_NORMAL) ?: false
+            if (smallScreen == null) {
+                logerror("Small screen interface not available")
+                return false
+            }
+            
+            // Use reflection to call displayText with empty string to clear
+            smallScreen?.let { screen ->
+                try {
+                    val displayTextMethod = screen.javaClass.getMethod(
+                        "displayText",
+                        String::class.java,
+                        Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize"),
+                        Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode")
+                    )
+                    
+                    // Get enum values using reflection
+                    val textSizeClass = Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize")
+                    val displayModeClass = Class.forName("com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode")
+                    
+                    val normalTextSize = textSizeClass.getField("TEXT_SIZE_NORMAL").get(null)
+                    val upNormalMode = displayModeClass.getField("TEXT_DISPLAY_MODE_UP_NORMAL").get(null)
+                    
+                    displayTextMethod.invoke(screen, "", normalTextSize, upNormalMode)
+                    true
+                } catch (e: Exception) {
+                    logerror("Error clearing mini screen: ${e.message}")
+                    false
+                }
+            } ?: false
         } catch (e: Exception) {
-            logerror("Error clearing mini screen: ${e.message}")
+            logerror("Error in clearMiniScreen: ${e.message}")
             false
         }
     }
@@ -866,8 +974,8 @@ class AllClasses(private val context: Context
     // ** NEW FOR MINI SCREEN **
     // ============================================
     fun bindSmallScreenService() {
-        // First check if the device supports small screen
-        supportsSmallScreen = checkSmallScreenSupport()
+        // Skip checking support and force enable small screen
+        // supportsSmallScreen = checkSmallScreenSupport()
         if (!supportsSmallScreen) {
             logi("Device does not support small screen, skipping service binding")
             return
@@ -910,4 +1018,142 @@ class AllClasses(private val context: Context
         }
     }
 
+    /**
+     * Opens a fullscreen WebView overlay with the specified URL and monitors for GET operations matching the pattern
+     * @param text The URL to load in the WebView
+     * @param pattern The pattern to match against GET operations
+     * @param action The action parameter to pass to eurekaFunction
+     */
+    fun openWebView2(text: String, pattern: String, action: String) {
+
+        logi("Opening WebView2 - URL: $text, Pattern to monitor: $pattern, Action: $action")
+
+
+
+        if (context is MainActivity) {
+            context.runOnUiThread {
+                // Create fullscreen WebView
+                val webView = WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    
+                    // Configure WebView settings
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                    }
+                    
+                    // Set custom WebViewClient to monitor requests
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            request?.let { req ->
+                                val url = req.url.toString()
+                                val method = req.method
+                                
+                                // Check if it's a GET request and matches the pattern
+                                if (method.equals("GET", ignoreCase = true) && url.contains(pattern)) {
+                                    logi("GET operation detected: $url")
+                                    logi("Pattern matched: $pattern")
+                                    
+                                    // Call eurekaFunction with the complete URL and action
+                                    try {
+                                        eurekaFunction(url, action)
+                                    } catch (e: Exception) {
+                                        logerror("Error calling eurekaFunction: ${e.message}")
+                                    }
+                                }
+                            }
+                            
+                            // Continue with normal request processing
+                            return super.shouldInterceptRequest(view, request)
+                        }
+                        
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            logi("Page loaded: $url")
+                        }
+                    }
+                }
+                
+                // Get the root view container from MainActivity
+                val rootView = context.findViewById<ViewGroup>(android.R.id.content)
+                
+                // Add WebView as fullscreen overlay
+                rootView.addView(webView)
+                
+                // Load the URL
+                webView.loadUrl(text)
+                
+                logi("WebView2 opened fullscreen with URL: $text, monitoring pattern: $pattern")
+            }
+        }
+    }
+
+
+
+
+
+    /**
+     * Function called when a GET operation matching the pattern is detected
+     * @param completeCall The complete GET operation URL
+     * @param action The action parameter
+     */
+    private fun eurekaFunction(completeCall: String, action: String) {
+        logi("eurekaFunction called - Complete call: $completeCall, Action: $action")
+        
+        try {
+            // Parse URL to extract parameters
+            val url = URL(completeCall)
+            val query = url.query
+            
+            if (query != null) {
+                // Parse query parameters
+                val params = query.split("&").associate { param ->
+                    val parts = param.split("=", limit = 2)
+                    if (parts.size == 2) {
+                        parts[0] to URLDecoder.decode(parts[1], "UTF-8")
+                    } else {
+                        parts[0] to ""
+                    }
+                }
+                
+                // Extract qrBase64 and status parameters
+                val base64qr = params["qrBase64"] ?: ""
+                val status = params["status"] ?: ""
+                
+                logi("Extracted qrBase64: ${base64qr.take(50)}...") // Log first 50 chars
+                logi("Extracted status: $status")
+                
+                // Send to JavaScript
+                //toJS("pos.got/$completeCall")
+
+                // Handle QR display based on status
+                if (status == "1") {
+                    // Display QR on mini screen
+                    displayQROnMiniScreen(base64qr)
+                } else if (status == "0") {
+                    // Hide/clear QR from mini screen
+                    clearMiniScreen()
+                }
+                
+                showToast("QR Data extracted - Status: $status")
+            } else {
+                logi("No query parameters found in URL")
+                //toJS("pos.got/$completeCall")
+                showToast("GET operation detected: $action")
+            }
+            
+        } catch (e: Exception) {
+            logerror("Error parsing URL parameters: ${e.message}")
+            //toJS("pos.got/$completeCall")
+            showToast("GET operation detected: $action")
+        }
+    }
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Disabled test activities array to prevent auto-launch
     <string-array name="activity_list_default" translatable="false">
         <item>com.example.test.SwipeCardActivity</item>
         <item>com.example.test.PrintDevActivity</item>
@@ -52,6 +53,7 @@
         <item>@string/title_mqtt</item>
     </string-array>
 
+
     <string-array name="activity_list_no_printer" translatable="false">
         <item>com.example.test.SwipeCardActivity</item>
         <item>com.example.test.PinPadActivity</item>
@@ -75,6 +77,7 @@
         <item>com.example.test.SmallScreenActivity</item>
         <item>com.example.test.MqttActivity</item>
     </string-array>
+    -->
 
     <string-array name="activity_list_no_printer_title" translatable="false">
         <item>@string/magcard</item>
@@ -100,6 +103,7 @@
         <item>@string/title_mqtt</item>
     </string-array>
 
+    <!-- Disabled test activities array to prevent auto-launch
     <string-array name="activity_list_no_sp_default" translatable="false">
         <item>com.example.test.PrintDevActivity</item>
         <item>com.example.test.SerialportVirtualActivity</item>
@@ -115,6 +119,7 @@
         <item>com.example.test.TMSParameterActivity</item>
         <item>com.example.test.DecoderAcrivity</item>
     </string-array>
+    -->
 
     <string-array name="activity_list_no_sp_title" translatable="false">
         <item>@string/print</item>
@@ -132,6 +137,7 @@
         <item>@string/main_decoder</item>
     </string-array>
 
+    <!-- Disabled test activities array to prevent auto-launch
     <string-array name="activity_list_Z1018_no_sp_default" translatable="false">
         <item>com.example.test.PrintDevActivity</item>
         <item>com.example.test.RFCardActivity</item>
@@ -144,6 +150,7 @@
         <item>com.example.test.PmActivity</item>
         <item>com.example.test.Z1018InterfaceActivity</item>
     </string-array>
+    -->
 
     <string-array name="activity_list_Z1018_no_sp_title" translatable="false">
         <item>@string/print</item>

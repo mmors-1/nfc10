@@ -1,0 +1,99 @@
+apply plugin: 'com.android.application'
+
+
+android {
+    compileSdkVersion 33
+    compileOptions.encoding="UTF-8"
+
+    defaultConfig {
+        applicationId rootProject.ext.android.applicationId
+        minSdkVersion rootProject.ext.android.minSdkVersion
+        //noinspection ExpiredTargetSdkVersion
+        targetSdkVersion rootProject.ext.android.targetSdkVersion
+        //versionCode rootProject.ext.android.versionCode
+        //versionName rootProject.ext.android.versionName
+        def cmd = 'git rev-list --count HEAD'
+        versionCode 1000 //cmd.execute().text.trim().toInteger()
+        versionName  "1000"  //BUILD_VERSION
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("topwise.jks")
+            storePassword '123456'
+            keyAlias 'topwise'
+            keyPassword '123456'
+
+            v1SigningEnabled true
+            v2SigningEnabled false  // 目前不支持V2签名
+        }
+
+        debug {
+            storeFile file("topwise.jks")
+            storePassword '123456'
+            keyAlias 'topwise'
+            keyPassword '123456'
+
+            v1SigningEnabled true
+            v2SigningEnabled false  // 目前不支持V2签名
+        }
+
+    }
+
+    buildTypes {
+
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            buildConfigField "int", "POS_MODE", "$rootProject.DeviceType.POS_MODE"
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            signingConfig signingConfigs.debug //
+            minifyEnabled false
+            buildConfigField "int", "POS_MODE", "$rootProject.DeviceType.POS_MODE"
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        applicationVariants.all { variant ->
+            variant.outputs.all { output ->
+                def outputFile = output.outputFile
+                def fileName
+                if (outputFile != null && outputFile.name.endsWith('.apk')) {
+                    fileName = "EMVDemo_V${defaultConfig.versionName}_${releaseTime()}.apk"
+                    outputFileName = fileName
+                }
+            }
+        }
+
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    repositories {
+        mavenCentral()
+        flatDir {
+            dirs 'libs' /**在libs文件夹下找aar文件*/
+        }
+    }
+    lintOptions {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    //implementation fileTree(dir: "libs", include: ["*.jar"])
+
+    implementation 'androidx.appcompat:appcompat:1.0.0'
+    //json
+    implementation 'com.google.code.gson:gson:2.8.5'
+    implementation 'com.squareup.okhttp3:okhttp:3.10.0'
+    implementation 'com.squareup.okio:okio:1.6.0'
+    implementation project(path: ':topManager')
+
+}
+def releaseTime() {
+    return new Date().format("yyyyMMddHHmmss", TimeZone.getTimeZone("GMT+08"))
+}

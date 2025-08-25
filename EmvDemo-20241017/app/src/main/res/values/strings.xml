@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">EMVDEMO</string>
+    <string name="print_title">POS SALES SLIP</string>
+    <string name="print_merchantname">MERCHANT NAME:   TEST</string>
+    <string name="print_merchantno">MERCHANT NO:</string>
+    <string name="print_terminalno">TERMINAL NO:</string>
+    <string name="print_cardno">CARD NUMBER:</string>
+    <string name="print_operator">OPERATOR:</string>
+    <string name="print_issno">ISS NO:</string>
+    <string name="print_acqno">ACQ NO:</string>
+    <string name="print_txntype">TXN TYPE:</string>
+    <string name="print_expdate">EXP DATE:</string>
+    <string name="print_batchno">BATCH NO:</string>
+    <string name="print_voucherno">VOUCHER NO:</string>
+    <string name="print_authno">AUTH NO:</string>
+    <string name="print_datetime">DATE/TIME:</string>
+    <string name="print_refno">REF NO:</string>
+    <string name="print_amount">AMOUNT:</string>
+    <string name="print_tips">TIPS:</string>
+    <string name="print_total">TOTAL:</string>
+    <string name="print_reference">REFERENCE:</string>
+    <string name="print_signature">CARD HOLDER SIGNATURE:</string>
+    <string name="print_acknowledge">I ACKNOWLEDGE SATISFACTORY RECEIPT OF RELATIVE GOODS/SERVICE</string>
+    <string name="print_merchantcopy">MERCHANT COPY</string>
+    <string name="consume">Consume</string>
+</resources>

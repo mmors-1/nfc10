@@ -1,0 +1,4 @@
+include ':app'
+include ':topkDialog'
+include ':topManager'
+rootProject.name = "EMVDEMO"
