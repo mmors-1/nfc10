@@ -78,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private val MAX_WEBVIEW_RETRIES = 3
     private var currentUrl: String? = null
     private val retryHandler = Handler(Looper.getMainLooper())
+    private var webViewVisible = false
+    private val visibilityHandler = Handler(Looper.getMainLooper())
 
     // Network connectivity check
     @RequiresPermission(Manifest.permission.ACCESS_NETWORK_STATE)
@@ -107,6 +109,8 @@ class MainActivity : AppCompatActivity() {
             Log.d("WebView", "Page finished loading: $url")
             // Reset retry count on successful load
             webViewRetryCount = 0
+            // Show WebView when content loads
+            showWebView()
         }
 
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -189,9 +193,10 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled", "MissingInflatedId")
     override fun onCreate(savedInstanceState: Bundle?) {
-        Log.d("Lifecycle", "MainActivity onCreate")
         super.onCreate(savedInstanceState)
-
+        
+        // Switch from splash theme to app theme
+        setTheme(R.style.AppTheme)
 
         // New line from Wind
         window.setFlags(
@@ -337,6 +342,9 @@ class MainActivity : AppCompatActivity() {
 
         var itime = Math.floor((System.currentTimeMillis() / 1000).toDouble()).toString()
         currentUrl = "https://limainteligente.com/u/?subdomain=androidapiw&time="+itime+"&from=android"
+        
+        // Start 3-second timer to show WebView regardless
+        startWebViewTimer()
         
         // Check network before loading
         if (isNetworkAvailable()) {
@@ -772,6 +780,29 @@ class MainActivity : AppCompatActivity() {
             webView.evaluateJavascript("javascript:fromAndroid('$escapedMessage')", null)
         }
     }
+    
+    /**
+     * Start timer to show WebView
+     * @param delayMs Delay in milliseconds before showing WebView
+     */
+    private fun startWebViewTimer(delayMs: Long = 10000) {
+        visibilityHandler.postDelayed({
+            showWebView()
+        }, delayMs)
+    }
+    
+    /**
+     * Show WebView if not already visible
+     */
+    private fun showWebView() {
+        if (!webViewVisible) {
+            webViewVisible = true
+            runOnUiThread {
+                webView.visibility = View.VISIBLE
+                Log.d("WebView", "WebView made visible")
+            }
+        }
+    }
 
     private fun bytesToHexString(bytes: ByteArray): String {
         val hexChars = CharArray(bytes.size * 2)
@@ -797,6 +828,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         Log.d("Lifecycle", "MainActivity onDestroy")
+        
+        // Reset GlobalBlock and show logo before app closes
+        allClasses.setGlobalBlock(false)
+        allClasses.showLogo()
+        
         // Clean up retry handler to prevent memory leaks
         retryHandler.removeCallbacksAndMessages(null)
         // Unbind small screen service to prevent memory leaks

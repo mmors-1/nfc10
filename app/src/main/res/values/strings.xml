@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-	<string name="app_name">Universalio</string>
+	<string name="app_name">Openpay</string>
 	<string name="cancel">Cancel</string>
 	<string name="determine">Ok</string>
 	<string name="action_settings">Settings</string>

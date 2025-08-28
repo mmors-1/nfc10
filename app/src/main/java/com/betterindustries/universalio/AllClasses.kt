@@ -14,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.os.Handler
 import android.os.IBinder
@@ -61,200 +62,49 @@ val CMD_FULL_CUT: ByteArray = byteArrayOf(0x1D, 0x56, 0x42, 0x00)
 class AllClasses(private val context: Context
 ) {
 
-    private var mBluetoothAdapter: BluetoothAdapter? = null
-    private var mmDevice: BluetoothDevice? = null
-    private var mmSocket: BluetoothSocket? = null
-    private var mmOutputStream: java.io.OutputStream? = null
-    private var mmInputStream: java.io.InputStream? = null
-    private var stopWorker = false
-    private lateinit var workerThread: Thread
-    private var readBufferPosition = 0
-    private val readBuffer = ByteArray(1024)
+    // Bluetooth printing properties moved to AllClassesPrint
+    
+    // Global QR detection variable
+    private var detectedQR: String? = null
+    
+    // Class-level variables for QR monitoring
+    private var qrMonitoringHandler: Handler? = null
+    private var lastDetectedQR: String? = null
+    
+    // WebView visibility control for openWebView2
+    private var webView2Visible = false
+    private val webView2VisibilityHandler = Handler(Looper.getMainLooper())
+    private var webView2Instance: WebView? = null
+    
+    // QR monitoring control - stop when Android.qr is active
+    private var isAndroidQrActive = false
+    
+    // Global block to prevent showLogo from changing screen when QR is displayed
+    private var GlobalBlock = false
+    
+    // Global boolean to control HTML content scanning
+    private var okToScan = true
 //    private val rpm = RedPontisManager()
 
 
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
-    private var smallScreen: com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen? = null
-    private var mSmallScreenSize: IntArray? = null
-    private var supportsSmallScreen = false
-    private var hasMiniScreen: Boolean? = null  // null = not checked yet, true/false = cached result
+    // ** MiniScreen **
+    // MiniScreen instance for all small screen operations
+    private val miniScreen = MiniScreen()
     
-    // Handler for managing clock display like in SDK sample
-    private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var isClockRunning = false
+    // AllClassesPrint instance for all printing operations
+    private val allClassesPrint = AllClassesPrint(context)
 
-
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
+    // ** MiniScreen **
     private fun initializeSmallScreen() {
-        try {
-            logi("Initializing small screen service...")
-            
-            // Run comprehensive diagnostics first
-            performDeviceDiagnostics()
-            
-            // Check if device supports small screen first
-            supportsSmallScreen = checkSmallScreenSupport()
-            if (!supportsSmallScreen) {
-                logi("Device does not support small screen")
-                return
-            }
-            
-            smallScreen = getSmallScreenService()
-            
-            if (smallScreen != null) {
-                logi("Small screen service initialized successfully")
-                supportsSmallScreen = true
-                
-                // Get screen size for future use
-                try {
-                    mSmallScreenSize = smallScreen!!.getSmallScreenSize()
-                    logi("Small screen size: ${mSmallScreenSize?.contentToString()}")
-                } catch (e: Exception) {
-                    logerror("Error getting small screen size: ${e.message}")
-                }
-            } else {
-                logerror("Failed to get small screen service")
-                supportsSmallScreen = false
-            }
-        } catch (e: Exception) {
-            logerror("Error initializing small screen: ${e.message}")
-            supportsSmallScreen = false
-        }
+        miniScreen.initializeSmallScreen()
     }
     
     private fun getSmallScreenService(): com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen? {
-        return try {
-            logi("Using EXACT working DeviceServiceManager from SDK sample")
-            
-            // Use the WORKING DeviceServiceManager class we just created
-            val deviceServiceManager = DeviceServiceManager.getInstance()
-            
-            // Bind the service first (required for older Android versions)
-            val bindResult = deviceServiceManager.bindDeviceService(context)
-            logi("Device service bind result: $bindResult")
-            
-            // Wait a moment for service to connect
-            Thread.sleep(500)
-            
-            // Get small screen using the WORKING method - EXACT copy from SDK sample line 471-481
-            val smallScreenService = deviceServiceManager.getSmallScreen()
-            if (smallScreenService != null) {
-                logi("SUCCESS: Small screen service obtained via working DeviceServiceManager!")
-                
-                // Test the service
-                try {
-                    val screenSize = smallScreenService.getSmallScreenSize()
-                    logi("Small screen size: ${screenSize?.contentToString()}")
-                } catch (testException: Exception) {
-                    logerror("Small screen test failed: ${testException.message}")
-                }
-                
-                return smallScreenService
-            } else {
-                logerror("FAILED: DeviceServiceManager.getSmallScreen() returned null")
-                
-                // Fallback to direct service binding
-                return getSmallScreenServiceDirect()
-            }
-            
-        } catch (e: Exception) {
-            logerror("Working DeviceServiceManager failed: ${e.message}")
-            
-            // Final fallback: Direct service binding
-            return getSmallScreenServiceDirect()
-        }
-    }
-    
-    private fun getDeviceServiceManager(): com.topwise.cloudpos.aidl.AidlDeviceService? {
-        return try {
-            logi("Getting device service manager using system service approach")
-            
-            // Use reflection to get system service (like working sample)
-            val serviceManager = Class.forName("android.os.ServiceManager")
-            val getServiceMethod = serviceManager.getMethod("getService", String::class.java)
-            val binder = getServiceMethod.invoke(null, "topwise_cloudpos_device_service") as? android.os.IBinder
-            
-            if (binder != null) {
-                logi("Got device service binder")
-                val deviceService = com.topwise.cloudpos.aidl.AidlDeviceService.Stub.asInterface(binder)
-                logi("Device service interface created: ${deviceService != null}")
-                deviceService
-            } else {
-                logerror("Device service binder is null")
-                null
-            }
-        } catch (e: Exception) {
-            logerror("Failed to get device service manager: ${e.message}")
-            null
-        }
+        return null // Not used anymore, MiniScreen handles this internally
     }
     
     private fun getSmallScreenServiceDirect(): com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen? {
-        return try {
-            logi("Attempting direct small screen service binding")
-            
-            // Direct service binding approach
-            val intent = android.content.Intent()
-            intent.component = android.content.ComponentName(
-                "com.topwise.cloudpos.smallscreen",
-                "com.topwise.cloudpos.smallscreen.SmallScreenService"
-            )
-            
-            val packageManager = context.packageManager
-            val resolveInfo = packageManager.resolveService(intent, 0)
-            if (resolveInfo == null) {
-                logerror("Small screen service component not found on this device")
-                return null
-            }
-            logi("Small screen service component found: ${resolveInfo.serviceInfo.name}")
-            
-            var service: com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen? = null
-            val serviceConnection = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                    logi("Direct service connected: $name")
-                    service = com.topwise.cloudpos.aidl.smallscreen.AidlSmallScreen.Stub.asInterface(binder)
-                    logi("Direct service interface created: ${service != null}")
-                }
-                
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    logi("Direct service disconnected: $name")
-                    service = null
-                }
-            }
-            
-            val bindResult = context.bindService(intent, serviceConnection, android.content.Context.BIND_AUTO_CREATE)
-            logi("Direct service bind result: $bindResult")
-            
-            if (bindResult) {
-                // Wait for connection
-                for (i in 1..20) {
-                    Thread.sleep(100)
-                    if (service != null) {
-                        logi("Direct service obtained after ${i * 100}ms")
-                        break
-                    }
-                }
-                
-                if (service != null) {
-                    logi("Direct service binding successful")
-                } else {
-                    logerror("Direct service binding succeeded but service is still null after 2000ms")
-                }
-                
-                return service
-            } else {
-                logerror("Failed to bind to small screen service directly")
-                return null
-            }
-            
-        } catch (e: Exception) {
-            logerror("Direct service binding failed: ${e.message}")
-            null
-        }
+        return null // Not used anymore, MiniScreen handles this internally
     }
 
     /**
@@ -311,99 +161,9 @@ class AllClasses(private val context: Context
         logi("=== END DEVICE DIAGNOSTICS ===")
     }
 
-    /**
-     * Actually tests small screen support by attempting to display "Hola!" on the secondary display
-     * @return true if the device supports small screen and can display text, false otherwise
-     */
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
-    private fun checkSmallScreenSupport(): Boolean {
-        // Return cached result if available
-        hasMiniScreen?.let { return it }
-        
-        logi("Testing small screen support by attempting to display 'Hola!'...")
-        
-        return try {
-            // First check basic service availability
-            val pm = context.packageManager
-            val hasFeature = pm.hasSystemFeature("topwise.hardware.smallscreen") || isThereAMiniScreen()
-            
-            if (!hasFeature) {
-                logi("No small screen service detected")
-                hasMiniScreen = false
-                return false
-            }
-            
-            // Now actually test by trying to get the service and display text
-            val testSmallScreen = getSmallScreenService()
-            if (testSmallScreen != null) {
-                try {
-                    logi("Small screen service obtained, testing display with 'Hola!'...")
-                    
-                    // Wake the screen first (like in SDK sample)
-                    testSmallScreen.wakeSmallScreen()
-                    
-                    // Try to display "Hola!" on the secondary display
-                    val result = testSmallScreen.displayText(
-                        "Hola!",
-                        com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize.TEXT_SIZE_LARGE,
-                        com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_CENTER
-                    )
-                    
-                    if (result == 0) {
-                        logi("SUCCESS: Small screen test passed! 'Hola!' displayed successfully (result: $result)")
-                        hasMiniScreen = true
-                        
-                        // Get screen size for future use
-                        try {
-                            val screenSize = testSmallScreen.getSmallScreenSize()
-                            logi("Small screen size: ${screenSize?.contentToString()}")
-                        } catch (e: Exception) {
-                            logi("Could not get screen size: ${e.message}")
-                        }
-                        
-                        return true
-                    } else {
-                        logerror("Small screen display test failed with result: $result")
-                        hasMiniScreen = false
-                        return false
-                    }
-                    
-                } catch (e: Exception) {
-                    logerror("Error testing small screen display: ${e.message}")
-                    hasMiniScreen = false
-                    return false
-                }
-            } else {
-                logerror("Could not obtain small screen service for testing")
-                hasMiniScreen = false
-                return false
-            }
-            
-        } catch (e: Exception) {
-            logerror("Small screen support test failed: ${e.message}")
-            hasMiniScreen = false
-            false
-        }
-    }
-
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
+    // ** MiniScreen **
     private fun isThereAMiniScreen(): Boolean {
-        return try {
-            val intent = android.content.Intent()
-            intent.component = android.content.ComponentName(
-                "com.topwise.cloudpos.smallscreen",
-                "com.topwise.cloudpos.smallscreen.SmallScreenService"
-            )
-            val resolveInfo = context.packageManager.resolveService(intent, 0)
-            resolveInfo != null
-        } catch (e: Exception) {
-            // Silent catch - most devices won't have a mini screen
-            false
-        }
+        return miniScreen.isThereAMiniScreen()
     }
 
     @RequiresPermission(Manifest.permission.BLUETOOTH)
@@ -462,512 +222,74 @@ class AllClasses(private val context: Context
 //        intent.putExtra("amount", amount) // Enviar la variable 'amount'
 //        context.startActivity(intent)
 //    }
-    fun printerPDFBitmap(printerName : String, url : String){
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                printerDocumentBluetoothPDF(printerName = printerName, url = url,)
-            } catch (e: Exception) {
-                println("Exception: " + e.message)
-            }
-        }
-
+    fun printerPDFBitmap(printerName: String, url: String) {
+        allClassesPrint.printerPDFBitmap(printerName, url)
     }
-    fun printerPDFBitmap2(printerName : String, url : String){
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                printerDocumentBluetoothPDF2(printerName = printerName, url = url,)
-            } catch (e: Exception) {
-                println("Exception: " + e.message)
-            }
-        }
-
+    fun printerPDFBitmap2(printerName: String, url: String) {
+        allClassesPrint.printerPDFBitmap2(printerName, url)
     }
 
     fun printerPOS(base64: String, printerWidthMm: Int) {
-
-        showToast("Will Print to printerPOS.")
-        Log.d("", "About to printerPOS with:")
-        Log.d("", base64)
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                sendToPrinterPOS(base64, printerWidthMm)
-            } catch (e: Exception) {
-                println("Exception: " + e.message)
-            }
-        }
-
+        allClassesPrint.printerPOS(base64, printerWidthMm)
     }
 
     fun printerPOS2(base64: String, printerWidthMm: Int) {
-
-        showToast("Will Print to printerPOS.")
-        Log.d("", "About to printerPOS with:")
-        Log.d("", base64)
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                sendToPrinterPOS2(base64, printerWidthMm)
-            } catch (e: Exception) {
-                println("Exception: " + e.message)
-            }
-        }
-
+        allClassesPrint.printerPOS2(base64, printerWidthMm)
     }
 
-    private suspend fun sendToPrinterPOS(base64 : String, printerWidthMm : Int) {
-        try {
-            // Crear la imagen Bitmap desde el texto
-//            val bitmap = Utils.createBitmapFromText(it.text!!, it.widthPOS ?: Utils.widthDefaultPOS)
-            val bitmap = base64ToBitmap(base64)
-            if (bitmap == null) {
-                logerror("Failed to convert base64 to bitmap for printing")
-                return
-            }
-            val resizedBitmap = prepareBitmapForPrinting(bitmap, printerWidthMm)
-            val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-            // Aquí se imprime por POS la impresora
-//            rpm.launchPrint(context = context, bmp = resizedBitmap)
-
-            try {
-                // --- Start of new code ---
-                val commandStream = ByteArrayOutputStream()
-
-                // Add 3 line feeds for spacing
-                commandStream.write(CMD_LF)
-                commandStream.write(CMD_LF)
-                commandStream.write(CMD_LF)
-
-                // Add paper cut command
-                commandStream.write(CMD_FULL_CUT)
-
-                val commandBytes = commandStream.toByteArray()
-
-                // TODO: Send these commandBytes to the printer using the RedPontisManager instance (rpm).
-                // The following line is a placeholder. You need to find the correct method in the
-                // RedPontisManager API to send raw bytes or specific feed/cut commands.
-                // For example, it might be something like:
-                // rpm.sendRawData(commandBytes)
-                // or rpm.cutPaper()
-                // or rpm.feedLines(3)
-                logi("Generated printer commands for feed and cut. Implement sending via rpm.")
-                // --- End of new code ---
-
-            } catch (e: Exception) {
-                logerror("Error generating/sending post-print commands: ${e.message}")
-            }
-        } catch (e: Exception) {
-            logerror("error locator automatic ${e.message}")
-        }
-    }
+    // sendToPrinterPOS moved to AllClassesPrint
 
 
-    private suspend fun sendToPrinterPOS2(base64 : String, printerWidthMm : Int) {
-        try {
-            // Crear la imagen Bitmap desde el texto
-//            val bitmap = Utils.createBitmapFromText(it.text!!, it.widthPOS ?: Utils.widthDefaultPOS)
-
-            val base64Pdf = base64
-            val bitmap = base64PdfToBitmap(context, base64Pdf)
-//            val bitmap = base64ToBitmap(base64)
-            val resizedBitmap = prepareBitmapForPrinting(bitmap, printerWidthMm)
-            val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-            // Aquí se imprime por POS la impresora
-//            rpm.launchPrint(context = context, bmp = resizedBitmap)
-        } catch (e: Exception) {
-            logerror("error locator automatic ${e.message}")
-        }
-    }
+    // sendToPrinterPOS2 moved to AllClassesPrint
 
 
     @RequiresPermission(Manifest.permission.BLUETOOTH)
     fun printDocumentBluetooth(printerName: String, base64: String) {
-        try {
-            findBT(printerName)
-            if (mmDevice == null) {
-                showToast("Printer '$printerName' not found.")
-                logerror("Printer '$printerName' not found.")
-                return // Exit if printer not found
-            }
-
-            openBT()
-            if (mmSocket?.isConnected != true) {
-                showToast("Failed to connect to printer: '$printerName'")
-                logerror("Failed to connect to printer: '$printerName'")
-                closeBT() // Ensure resources are released
-                return
-            }
-
-            val bitmap = base64ToBitmap(base64)
-            if (bitmap == null) {
-                logerror("Failed to convert base64 to bitmap for printing")
-                closeBT()
-                return
-            }
-            val resizedBitmap = prepareBitmapForPrinting(bitmap)
-            val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-
-            // Add a command to actually print the image after sending the bitmap data
-            val printCommand = byteArrayOf(0x12) // Form Feed command, might vary per printer
-            val combinedOutput = escPosBytes + printCommand
-
-            mmOutputStream?.write(combinedOutput)
-            mmOutputStream?.flush() // Ensure all data is sent immediately
-
-            // Optional: Add line feed and cut paper (adjust commands as needed for your printer)
-            val lineFeedAndCut = byteArrayOf(0x0A, 0x1B, 0x64, 0x05, 0x10, 0x10, 0x1B, 0x69)
-            mmOutputStream?.write(lineFeedAndCut)
-            mmOutputStream?.flush()
-
-            showToast("Printing successful!")
-            Log.d("", "Printing successful")
-
-        } catch (e: Exception) {
-            showToast("Error during printingBlu v2: ${e.message}")
-            logerror("Error during printing v2: ${e.message}")
-            e.printStackTrace()
-
-        } finally {
-            closeBT() // Ensure resources are released in all cases
-        }
+        allClassesPrint.printDocumentBluetooth(printerName, base64)
     }
 
-    suspend fun printerDocumentBluetoothPDFfromBlob(printerName : String, base64 : String){
-        val LF: Byte = 0x0A
-        val CUT_PAPER_3 = byteArrayOf(0x10, 0x10, 0x1B, 0x69) // CUT_PAPER_3
-        val FEED_PAPER_SHORT = byteArrayOf(0x1B, 0x64, 0x05)
-        findBT(printerName)
-        openBT()
-
-        val base64Pdf = base64
-
-        val bitmap = base64PdfToBitmap(context, base64Pdf)
-        val resizedBitmap = prepareBitmapForPrinting(bitmap)
-        val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-
-        mmOutputStream?.write(escPosBytes)
-        mmOutputStream?.write(byteArrayOf(LF))
-        Thread.sleep(1500)
-        mmOutputStream?.write(FEED_PAPER_SHORT)
-        mmOutputStream?.write(CUT_PAPER_3)
+    suspend fun printerDocumentBluetoothPDFfromBlob(printerName: String, base64: String) {
+        allClassesPrint.printerDocumentBluetoothPDFfromBlob(printerName, base64)
     }
 
-    suspend fun printerDocumentBluetoothPDF(printerName : String, url : String){
-        val LF: Byte = 0x0A
-        val CUT_PAPER_3 = byteArrayOf(0x10, 0x10, 0x1B, 0x69) // CUT_PAPER_3
-        val FEED_PAPER_SHORT = byteArrayOf(0x1B, 0x64, 0x05)
-        findBT(printerName)
-        openBT()
-        val pdfUrl = url
-        val base64Pdf = downloadPdfToBase64(url)
-
-        val bitmap = base64PdfToBitmap(context, base64Pdf)
-        val resizedBitmap = prepareBitmapForPrinting(bitmap)
-        val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-
-        mmOutputStream?.write(escPosBytes)
-        mmOutputStream?.write(byteArrayOf(LF))
-        Thread.sleep(1500)
-        mmOutputStream?.write(FEED_PAPER_SHORT)
-        mmOutputStream?.write(CUT_PAPER_3)
+    suspend fun printerDocumentBluetoothPDF(printerName: String, url: String) {
+        allClassesPrint.printerDocumentBluetoothPDF(printerName, url)
     }
 
 
     @RequiresPermission(Manifest.permission.BLUETOOTH)
     suspend fun printerDocumentBluetoothPDF2(printerName: String, url: String) {
-        try {
-            findBT(printerName)
-            if (mmDevice == null) {
-                showToast("Printer '$printerName' not found.")
-                logerror("Printer '$printerName' not found.")
-                return
-            }
-
-            openBT()
-            if (mmSocket?.isConnected != true) {
-                showToast("Failed to connect to printer.")
-                logerror("Failed to connect to printer.")
-                return
-            }
-            showToast("Bluetooth connection established successfully")
-
-            val base64Pdf = downloadPdfToBase64(url)
-            if (base64Pdf.isEmpty()) {
-                showToast("Failed to download PDF.")
-                logerror("Failed to download PDF from $url")
-                return
-            }
-
-            val bitmap = base64PdfToBitmap(context, base64Pdf)
-            val resizedBitmap = prepareBitmapForPrinting(bitmap)
-            val escPosBytes = bitmapToEscPosCommands(resizedBitmap)
-
-            // Add a command to actually print the image after sending the bitmap data
-            val printCommand = byteArrayOf(0x12) // Form Feed command, might vary per printer
-            val combinedOutput = escPosBytes + printCommand
-
-            mmOutputStream?.write(combinedOutput)
-            mmOutputStream?.flush()
-
-            // Optional: Add line feed and cut paper (adjust commands as needed for your printer)
-            val lineFeedAndCut = byteArrayOf(0x0A, 0x1B, 0x64, 0x05, 0x10, 0x10, 0x1B, 0x69)
-            mmOutputStream?.write(lineFeedAndCut)
-            mmOutputStream?.flush()
-
-            showToast("Printing successful!")
-            Log.d("", "Printing successful")
-
-        } catch (e: Exception) {
-            showToast("Error during printing: ${e.message}")
-            logerror("Error during printing: ${e.message}")
-            e.printStackTrace()
-
-        } finally {
-            closeBT()
-        }
+        allClassesPrint.printerDocumentBluetoothPDF2(printerName, url)
     }
 
 
 
 
-    @RequiresPermission(Manifest.permission.BLUETOOTH)
-    private fun findBT(ipImpresora: String?) {
-        mBluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
+    // findBT moved to AllClassesPrint
+    // openBT moved to AllClassesPrint
 
-        if (mBluetoothAdapter == null) {
-            Log.w("", "No bluetooth adapter available")
-            return
-        }
-        if (!mBluetoothAdapter!!.isEnabled) {
-            val enableBtIntent = Intent(
-                BluetoothAdapter.ACTION_REQUEST_ENABLE)
-//            (context as Activity).startActivityForResult(enableBtIntent,
-//                10001)
-        }
-//
-        val pairedDevices: Set<BluetoothDevice> = mBluetoothAdapter!!.bondedDevices
-        var deviceFound = false
-        if (pairedDevices.isNotEmpty()) {
-            for (device in pairedDevices) {
-                Log.d("Bluetooth", "Paired device: ${device.name}")
-                if (device.name == ipImpresora) {
-//                    showToast("Paired -${device.name}- and dev -${device.address}-")
-                    logi("Paired -${device.name}- and dev -${device.address}-")
-                    mmDevice = device
-                    deviceFound = true
-                    Log.d("Bluetooth", "Found device: ${device.name}")
-                    break
-                }
-            }
-        } else {
-            Log.d("Bluetooth", "No paired devices found")
-        }
+    // closeBT moved to AllClassesPrint
 
-        if (!deviceFound) {
-            mmDevice = null
-            Log.w("Bluetooth", "Bluetooth device not found.")
-        }
-    }
-    @RequiresPermission(Manifest.permission.BLUETOOTH)
-    @Throws(IOException::class)
-    private fun openBT() {
-        if (mBluetoothAdapter?.isEnabled == true) {
-            try {
-                val uuid = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
-                mmSocket = mmDevice?.createRfcommSocketToServiceRecord(uuid)
-                mmSocket?.connect()
-                mmOutputStream = mmSocket?.getOutputStream()
-                mmInputStream = mmSocket?.getInputStream()
-                beginListenForData()
-                Log.i("", "Bluetooth Opened")
-//                showToast("OPEN BT")
-            } catch (e: java.lang.Exception) {
-                closeBT()
-//                showToast("ERROR EN OPENBT")
-                logerror("Error OPENBT: ${e.message}")
-            }
-        } else {
-            Log.w("", "Bluetooth is not enabled.")
-        }
-    }
-
-    private fun closeBT() {
-        try {
-            mmDevice = null
-            stopWorker = true
-            mmOutputStream?.close()
-            mmInputStream?.close()
-            mmSocket?.close()
-            Log.i("", "Bluetooth Closed")
-        } catch (e: java.lang.Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun beginListenForData() {
-        try {
-            val handler = Handler(Looper.getMainLooper())
-            val delimiter: Byte = 10
-            stopWorker = false
-            readBufferPosition = 0
-            workerThread = Thread {
-                while (!Thread.currentThread().isInterrupted && !stopWorker) {
-                    try {
-                        val bytesAvailable = mmInputStream?.available() ?: 0
-                        if (bytesAvailable > 0) {
-                            val packetBytes = ByteArray(bytesAvailable)
-                            mmInputStream?.read(packetBytes)
-                            for (i in 0 until bytesAvailable) {
-                                val b = packetBytes[i]
-                                if (b == delimiter) {
-                                    val encodedBytes = ByteArray(readBufferPosition)
-                                    System.arraycopy(readBuffer, 0, encodedBytes, 0, encodedBytes.size)
-                                    val data = String(encodedBytes, charset("US-ASCII"))
-                                    readBufferPosition = 0
-                                    handler.post { logi( data) }
-                                } else {
-                                    readBuffer[readBufferPosition++] = b
-                                }
-                            }
-                        }
-                    } catch (ex: IOException) {
-                        stopWorker = true
-                    }
-                }
-            }
-            workerThread.start()
-        } catch (e: java.lang.Exception) {
-            e.printStackTrace()
-        }
-    }
+    // beginListenForData moved to AllClassesPrint
 
     fun decodeBase64ToBytes(base64String: String): ByteArray {
         return Base64.decode(base64String, Base64.NO_WRAP)
         //return Base64.getDecoder().decode(base64String)
     }
 
-    fun base64ToBitmap(base64String: String): Bitmap? {
-        return try {
-            logi("Converting base64 to bitmap, length: ${base64String.length}")
-            
-            // Clean base64 string - remove data URL prefix if present
-            val cleanBase64 = if (base64String.startsWith("data:image/")) {
-                val commaIndex = base64String.indexOf(",")
-                if (commaIndex != -1) {
-                    base64String.substring(commaIndex + 1)
-                } else {
-                    base64String
-                }
-            } else {
-                base64String
-            }
-            
-            // Decodificar el string base64 a ByteArray
-            val decodedBytes = Base64.decode(cleanBase64, Base64.DEFAULT)
-            logi("Decoded bytes length: ${decodedBytes.size}")
-            
-            // Convertir ByteArray a Bitmap
-            val bitmap = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-            if (bitmap != null) {
-                logi("Bitmap created successfully: ${bitmap.width}x${bitmap.height}")
-            } else {
-                logerror("Failed to create bitmap from decoded bytes")
-            }
-            bitmap
-        } catch (e: Exception) {
-            logerror("Error converting base64 to bitmap: ${e.message}")
-            null
-        }
+    fun prepareBitmapForPrinting(bitmap: Bitmap, printerWidthMm: Int = 72): Bitmap {
+        return allClassesPrint.prepareBitmapForPrinting(bitmap, printerWidthMm)
     }
 
-    fun prepareBitmapForPrinting(bitmap: Bitmap, printerWidthMm: Int = 72): Bitmap {
-        // Convertir mm a pixels (asumiendo una densidad de 8 dots/mm para impresoras térmicas)
-        val dotsPerMm = 8
-        val printerWidthPixels = printerWidthMm * dotsPerMm
-
-        // Calcular nueva altura manteniendo el aspect ratio
-        val aspectRatio = bitmap.height.toFloat() / bitmap.width.toFloat()
-        val newHeight = (printerWidthPixels * aspectRatio).roundToInt()
-
-        // Redimensionar el bitmap para ajustarse al ancho de la impresora
-        return Bitmap.createScaledBitmap(bitmap, printerWidthPixels, newHeight, true)
+    fun base64ToBitmap(base64String: String): Bitmap? {
+        return allClassesPrint.base64ToBitmap(base64String)
     }
 
     fun bitmapToEscPosCommands(bitmap: Bitmap): ByteArray {
-        val outputStream = ByteArrayOutputStream()
-
-        // Inicialización de la impresora
-        outputStream.write(byteArrayOf(0x1B, 0x40))  // ESC @ - Inicializar impresora
-
-        // Convertir la imagen a blanco y negro
-        val threshold = 127
-        val width = bitmap.width
-        val height = bitmap.height
-
-        // Calcular cuántos bytes necesitamos por línea
-        val bytesPerLine = (width + 7) / 8
-
-        // Comando para modo gráfico
-        outputStream.write(byteArrayOf(0x1D, 0x76, 0x30, 0x00))
-
-        // Enviar dimensiones de la imagen
-        outputStream.write(byteArrayOf(
-            (bytesPerLine % 256).toByte(),     // xL
-            (bytesPerLine / 256).toByte(),     // xH
-            (height % 256).toByte(),           // yL
-            (height / 256).toByte()            // yH
-        ))
-
-        // Procesar la imagen línea por línea
-        for (y in 0 until height) {
-            var currentByte = 0
-            var bitCount = 0
-
-            for (x in 0 until width) {
-                // Obtener el pixel y convertirlo a blanco y negro
-                val pixel = bitmap.getPixel(x, y)
-                val brightness = (((pixel shr 16) and 0xFF) +
-                        ((pixel shr 8) and 0xFF) +
-                        (pixel and 0xFF)) / 3
-
-                // Agregar el bit al byte actual
-                currentByte = currentByte shl 1
-                if (brightness < threshold) {
-                    currentByte = currentByte or 0x01
-                }
-
-                bitCount++
-
-                // Cuando completamos 8 bits o llegamos al final de la línea
-                if (bitCount == 8 || x == width - 1) {
-                    // Si no completamos 8 bits, desplazar los bits restantes
-                    if (x == width - 1 && bitCount < 8) {
-                        currentByte = currentByte shl (8 - bitCount)
-                    }
-
-                    outputStream.write(currentByte)
-                    currentByte = 0
-                    bitCount = 0
-                }
-            }
-        }
-
-
-        // Avance de línea y corte
-//        outputStream.write(byteArrayOf(
-//            0x0A,           // LF - Line Feed
-//            0x1D, 0x56, 0x41, 0x10  // GS V A n - Corte de papel
-//        ))
-//        outputStream?.flush()
-//        outputStream?.write(byteArrayOf(LF))
-//        outputStream?.write(FEED_PAPER_SHORT)
-//        outputStream?.write(CUT_PAPER_3)
-        return outputStream.toByteArray()
+        return allClassesPrint.bitmapToEscPosCommands(bitmap)
     }
 
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
+    // ** MiniScreen **
     fun base64PdfToBitmap(context: Context, base64String: String, pageIndex: Int = 0): Bitmap {
         val decodedBytes = Base64.decode(base64String, Base64.DEFAULT)
         val tempFile = File(context.cacheDir, "mytemp.pdf")
@@ -1031,213 +353,184 @@ class AllClasses(private val context: Context
         }
     }
 
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
+    // ** MiniScreen **
     fun displayQROnMiniScreen(qrBitmap: Bitmap): Boolean {
-        if (!supportsSmallScreen) {
-            logi("Device does not support small screen, skipping QR display")
-            return false
-        }
-        
-        // Initialize if not done yet
-        if (smallScreen == null) {
-            initializeSmallScreen()
-        }
-        
-        if (smallScreen == null) {
-            logerror("Small screen service not available")
-            return false
-        }
-        
-        return try {
-            logi("Attempting to display QR on mini screen")
-            
-            // Stop clock display like in SDK sample
-            stopClockDisplay()
-            
-            // Get screen size if not available
-            if (mSmallScreenSize == null) {
-                try {
-                    mSmallScreenSize = smallScreen!!.getSmallScreenSize()
-                } catch (e: Exception) {
-                    logerror("Error getting screen size: ${e.message}")
-                }
-            }
-            
-            // Process bitmap using SmallScreenUtil like in SDK sample
-            val processedBitmap = if (mSmallScreenSize != null && mSmallScreenSize!!.size >= 2) {
-                val screenWidth = mSmallScreenSize!![0]
-                val screenHeight = mSmallScreenSize!![1]
-                logi("Processing QR bitmap for screen size: ${screenWidth}x${screenHeight}")
-                
-                // Use SmallScreenUtil like in SDK sample
-                var bitmap = com.topwise.cloudpos.aidl.smallscreen.SmallScreenUtil.convertBitmapToStandardFormat(
-                    qrBitmap, screenWidth, screenHeight
-                )
-                bitmap = com.topwise.cloudpos.aidl.smallscreen.SmallScreenUtil.getRotateBitmap(bitmap)
-                bitmap
-            } else {
-                logi("Using original QR bitmap - no screen size available")
-                qrBitmap
-            }
-            
-            try {
-                val result = smallScreen!!.displayBitmap(
-                    processedBitmap,
-                    com.topwise.cloudpos.aidl.smallscreen.BitmapAlign.BITMAP_ALIGN_CENTER
-                )
-                logi("Display QR result: $result")
-                return result == 0 // 0 means success according to SDK
-            } catch (e: Exception) {
-                logerror("Error calling displayBitmap: ${e.message}")
-                return false
-            }
-        } catch (e: Exception) {
-            logerror("Error displaying QR code: ${e.message}")
-            false
-        }
+        return miniScreen.displayQROnMiniScreen(qrBitmap)
     }
     
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
+    // ** MiniScreen **
     fun displayTextOnMiniScreen(
         text: String,
         textSize: com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize = com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize.TEXT_SIZE_NORMAL,
         displayMode: com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode = com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_CENTER
     ): Boolean {
-        if (!supportsSmallScreen) {
-            logi("Device does not support small screen, skipping text display")
-            return false
-        }
-        
-        // Initialize if not done yet
-        if (smallScreen == null) {
-            initializeSmallScreen()
-        }
-        
-        if (smallScreen == null) {
-            logerror("Small screen service not available")
-            return false
-        }
-        
-        return try {
-            logi("Attempting to display text on mini screen: $text")
-            
-            // Stop clock display like in SDK sample
-            stopClockDisplay()
-            
-            try {
-                val result = smallScreen!!.displayText(text, textSize, displayMode)
-                logi("Display text result: $result")
-                return result == 0 // 0 means success according to SDK
-            } catch (e: Exception) {
-                logerror("Error calling displayText: ${e.message}")
-                return false
-            }
-        } catch (e: Exception) {
-            logerror("Error displaying text on mini screen: ${e.message}")
-            false
-        }
+        return miniScreen.displayTextOnMiniScreen(text, textSize, displayMode)
     }
     
-    // ============================================
-    // ** NEW FOR MINI SCREEN **
-    // ============================================
+    // ** MiniScreen **
     fun clearMiniScreen(): Boolean {
-        if (!supportsSmallScreen) {
-            return true
-        }
-        
-        // Initialize if not done yet
-        if (smallScreen == null) {
-            initializeSmallScreen()
-        }
-        
-        if (smallScreen == null) {
-            logerror("Small screen service not available")
-            return false
-        }
-        
-        return try {
-            logi("Attempting to clear mini screen")
-            
-            // Stop any ongoing displays
-            stopClockDisplay()
-            
-            try {
-                val result = smallScreen!!.displayText(
-                    "", 
-                    com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize.TEXT_SIZE_NORMAL,
-                    com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_NORMAL
-                )
-                logi("Clear screen result: $result")
-                
-                // Start clock display like in SDK sample after clearing
-                startClockDisplay()
-                
-                return result == 0
-            } catch (e: Exception) {
-                logerror("Error calling displayText to clear: ${e.message}")
-                return false
-            }
-        } catch (e: Exception) {
-            logerror("Error in clearMiniScreen: ${e.message}")
-            false
-        }
+        return miniScreen.clearMiniScreen()
     }
     
   
-    // ** NEW FOR MINI SCREEN **
-
+    // ** MiniScreen **
     fun bindSmallScreenService() {
-        // This method is kept for compatibility but now calls initializeSmallScreen
-        initializeSmallScreen()
+        miniScreen.bindSmallScreenService()
     }
     
 
-    // ** NEW FOR MINI SCREEN **
-   
+    // ** MiniScreen **
     fun unbindSmallScreenService() {
+        miniScreen.unbindSmallScreenService()
+    }
+    
+    // ** MiniScreen **
+    private fun checkQRok(base64qr: String) {
         try {
-            stopClockDisplay()
-            smallScreen = null
-            mSmallScreenSize = null
-            logi("Small screen service unbound")
+            // Basic validation checks
+            if (base64qr.length < 10) {
+                showToast("JS GOT QR ** BAD ***")
+                logerror("QR validation failed: too short (${base64qr.length} chars)")
+                return
+            }
+            
+            // Check if it's valid base64 or text content
+            if (base64qr.matches(Regex("^[A-Za-z0-9+/]*={0,2}$")) || base64qr.isNotBlank()) {
+                //showToast("JS GOT QR OK")
+                logi("QR validation passed: ${base64qr.take(20)}...")
+            } else {
+                showToast("JS GOT QR ** BAD ***")
+                logerror("QR validation failed: invalid format")
+            }
         } catch (e: Exception) {
-            logerror("Error unbinding small screen service: ${e.message}")
+            showToast("JS GOT QR ** BAD ***")
+            logerror("QR validation error: ${e.message}")
         }
     }
     
-    private fun stopClockDisplay() {
-        isClockRunning = false
-        clockHandler.removeCallbacksAndMessages(null)
-    }
-    
-    private fun startClockDisplay() {
-        if (!supportsSmallScreen || smallScreen == null) return
-        
-        isClockRunning = true
-        clockHandler.post(object : Runnable {
-            override fun run() {
-                if (isClockRunning && smallScreen != null) {
+    private fun miniQRdisplay(base64qr: String) {
+        GlobalBlock = true
+        try {
+            var qrBitmap: Bitmap? = null
+            var processingMethod = "unknown"
+            
+            // Magic detection: analyze the input format
+            val cleanedInput = base64qr.trim()
+            
+            when {
+                // Data URL format: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...
+                cleanedInput.startsWith("data:image/") && cleanedInput.contains("base64,") -> {
+                    processingMethod = "data URL"
                     try {
-                        // Display current time like in SDK sample
-                        val timeText = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-                        smallScreen!!.displayText(
-                            timeText,
-                            com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize.TEXT_SIZE_LARGE,
-                            com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_CENTER
-                        )
-                        clockHandler.postDelayed(this, 1000) // Update every second
+                        val base64Data = cleanedInput.substringAfter("base64,")
+                        val imageBytes = Base64.decode(base64Data, Base64.DEFAULT)
+                        qrBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                        logi("miniQRdisplay: Successfully decoded data URL format")
                     } catch (e: Exception) {
-                        logerror("Error in clock display: ${e.message}")
-                        isClockRunning = false
+                        logi("miniQRdisplay: Data URL decode failed: ${e.message}")
                     }
                 }
+                
+                // Pure base64 image (starts with common image signatures)
+                cleanedInput.startsWith("iVBORw0KGgo") || // PNG signature
+                cleanedInput.startsWith("/9j/") || // JPEG signature  
+                cleanedInput.startsWith("R0lGODlh") || // GIF signature
+                cleanedInput.startsWith("UklGR") -> { // WebP signature
+                    processingMethod = "pure base64 image"
+                    try {
+                        val imageBytes = Base64.decode(cleanedInput, Base64.DEFAULT)
+                        qrBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                        logi("miniQRdisplay: Successfully decoded pure base64 image")
+                    } catch (e: Exception) {
+                        logi("miniQRdisplay: Pure base64 decode failed: ${e.message}")
+                    }
+                }
+                
+                // Base64 with padding or valid base64 pattern
+                cleanedInput.matches(Regex("^[A-Za-z0-9+/]*={0,2}$")) && cleanedInput.length > 50 -> {
+                    processingMethod = "potential base64 image"
+                    try {
+                        val imageBytes = Base64.decode(cleanedInput, Base64.DEFAULT)
+                        qrBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                        if (qrBitmap != null) {
+                            logi("miniQRdisplay: Successfully decoded potential base64 image")
+                        } else {
+                            logi("miniQRdisplay: Base64 decoded but not a valid image, trying text QR")
+                        }
+                    } catch (e: Exception) {
+                        logi("miniQRdisplay: Potential base64 decode failed: ${e.message}")
+                    }
+                }
+                
+                // URL format
+                cleanedInput.startsWith("http://") || cleanedInput.startsWith("https://") -> {
+                    processingMethod = "URL text QR"
+                    qrBitmap = CodeUtil.createQRImage(cleanedInput, 256, 256, null)
+                    logi("miniQRdisplay: Generated QR from URL")
+                }
+                
+                // JSON format detection
+                cleanedInput.startsWith("{") && cleanedInput.endsWith("}") -> {
+                    processingMethod = "JSON text QR"
+                    qrBitmap = CodeUtil.createQRImage(cleanedInput,256, 256, null)
+                    logi("miniQRdisplay: Generated QR from JSON")
+                }
+                
+                // Default: treat as plain text for QR generation
+                else -> {
+                    processingMethod = "plain text QR"
+                    qrBitmap = CodeUtil.createQRImage(cleanedInput, 256, 256, null)
+                    logi("miniQRdisplay: Generated QR from plain text")
+                }
             }
-        })
+            
+            // Final fallback: if still no bitmap, try the opposite approach
+            if (qrBitmap == null) {
+                logi("miniQRdisplay: Primary method failed, trying fallback...")
+                try {
+                    if (processingMethod.contains("text")) {
+                        // Was trying text, now try base64
+                        val imageBytes = Base64.decode(cleanedInput, Base64.DEFAULT)
+                        qrBitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                        if (qrBitmap != null) {
+                            logi("miniQRdisplay: Fallback base64 decode succeeded")
+                        }
+                    } else {
+                        // Was trying base64, now try text
+                        qrBitmap = CodeUtil.createQRImage(cleanedInput, 256, 256, null)
+                        if (qrBitmap != null) {
+                            logi("miniQRdisplay: Fallback text QR generation succeeded")
+                        }
+                    }
+                } catch (e: Exception) {
+                    logi("miniQRdisplay: Fallback also failed: ${e.message}")
+                }
+            }
+            
+            if (qrBitmap != null) {
+                // Use MiniScreen class to display the QR bitmap
+                val qrWithMargins = addWhiteMarginLeftAndRight(qrBitmap)
+                val success = miniScreen.displayQROnMiniScreen(qrWithMargins)
+                
+                if (success) {
+                    GlobalBlock = true  // Block showLogo from changing screen
+                    logi("miniQRdisplay: QR displayed successfully using $processingMethod method, GlobalBlock set to true")
+                    //showToast("QR displayed ($processingMethod)")
+                } else {
+                    logerror("**Error in miniQRdisplay: QR display failed")
+                    showToast("***Error displaying QR")
+                }
+            } else {
+                logerror("**Error in miniQRdisplay: All processing methods failed for input: ${cleanedInput.take(50)}...")
+                showToast("***Error: QR processing failed")
+            }
+        } catch (e: Exception) {
+            logerror("**Error in miniQRdisplay: ${e.message}")
+            showToast("***Error displaying QR: ${e.message}")
+        }
     }
+    
+    // Clock display methods are now handled by MiniScreen class
 
     private fun showToast(message: String) {
         // Show toast on UI thread
@@ -1248,182 +541,73 @@ class AllClasses(private val context: Context
         }
     }
 
-    /**
-     * Opens a fullscreen WebView overlay with the specified URL and monitors 
-     */
     fun openWebView2(text: String, pattern: String, action: String) {
-        logi("=== STARTING WEBVIEW2 WITH QR DETECTION ===")
-        logi("Opening WebView2 - Pattern to monitor: $pattern, Action: $action")
-        logi("URL to load: $text")
+        // Initialize class-level handler
+        //qrMonitoringHandler = Handler(Looper.getMainLooper())
+        lastDetectedQR = null
         
-        var qrMonitoringHandler: Handler? = null
-        var lastDetectedQR: String? = null
-        var isMonitoring = false
+        // Always show logo at start
+        GlobalBlock = false
+        showLogo()
         
+     
 
-        fun startUsingSmallDisplay() {
-            logi("=== ACTIVATING SMALL SCREEN ===")
-            
-            // Initialize small screen service if not done yet
-            if (smallScreen == null) {
-                logi("Initializing small screen service...")
-                initializeSmallScreen()
-            }
-            
-            if (smallScreen != null) {
+        // JavaScript interface to receive QR data from web page
+        class WebAppInterface {
+            @android.webkit.JavascriptInterface
+            fun qr(base64qr: String) {
+                
+                //logi("QR received from JS: ${base64qr.take(10)}")
+                showToast("OK (${base64qr.length}): ${base64qr.take(10)}")
                 try {
-                    // Wake up the small screen (activate it)
-                    logi("Waking up small screen...")
-                    smallScreen!!.wakeSmallScreen()
-                    
-                    // Stop any existing clock display
-                    stopClockDisplay()
-                    
-                    // Display initial message to show it's active
-                    val result = smallScreen!!.displayText(
-                        "QR Ready",
-                        com.topwise.cloudpos.aidl.smallscreen.SmallScreenTextSize.TEXT_SIZE_LARGE,
-                        com.topwise.cloudpos.aidl.smallscreen.SmallScreenDisplayMode.TEXT_DISPLAY_MODE_UP_CENTER
-                    )
-                    logi("Small screen activation result: $result")
-                    
-                    if (result == 0) {
-                        logi("Small screen successfully activated and ready for QR display")
-                        showToast("Small screen activated")
-                    } else {
-                        logerror("Failed to activate small screen, result: $result")
-                        showToast("Small screen activation failed")
+                    if (base64qr.length < 10) {
+                        GlobalBlock = false
+                        // Resume QR monitoring when JS says no QR
+                        isAndroidQrActive = false
+                        
+                        // Hide QR - show logo
+                        lastDetectedQR = null
+                        detectedQR = null
+                        //showToast("The Computer says no")
+                        
+                        showLogo()
+                        okToScan = false
+                    } else if (base64qr.isNotEmpty()) {
+                        okToScan = true
+                        // Stop all other QR monitoring - Android.qr takes control
+                        isAndroidQrActive = true
+                        GlobalBlock = true
+                        // ALWAYS SHOW QR - NO CONDITIONS
+                        lastDetectedQR = base64qr
+                        detectedQR = base64qr
+                        //showToast("JS GOT QR")
+                        
+                        checkQRok(base64qr)
+                        miniQRdisplay(base64qr)
+                        
+                        // try {
+                        //     eurekaFunction("qr://detected?qrBase64=$base64qr&status=1", action)
+                        // } catch (e: Exception) {
+                        // }
                     }
-                    
                 } catch (e: Exception) {
-                    logerror("Error activating small screen: ${e.message}")
-                    showToast("Small screen error: ${e.message}")
                 }
-            } else {
-                logerror("Small screen service not available")
-                showToast("Small screen not supported")
             }
         }
 
-        startUsingSmallDisplay()
+        // Base64 QR detection function (backup method)
+        // off
+        
 
-        // QR monitoring function
-        fun startQRMonitoring(webView: WebView) {
-            logi("=== startQRMonitoring CALLED ===")
-            if (isMonitoring) {
-                logi("QR monitoring already running, skipping")
-                return
-            }
-            
-            // Double-check handler to prevent multiple instances
-            if (qrMonitoringHandler != null) {
-                logi("QR monitoring handler already exists, skipping")
-                return
-            }
-            
-            isMonitoring = true
-            logi("Starting QR monitoring for WebView")
+        // QR monitoring function (primary method)
+        
 
-            qrMonitoringHandler = Handler(Looper.getMainLooper())
-            val qrMonitoringRunnable = object : Runnable {
-                override fun run() {
-                    try {
-                        // Capture WebView as bitmap
-                        val bitmap = Bitmap.createBitmap(
-                            webView.width,
-                            webView.height,
-                            Bitmap.Config.ARGB_8888
-                        )
-                        val canvas = Canvas(bitmap)
-                        webView.draw(canvas)
-
-                        // Detect QR codes in the captured bitmap
-                        CoroutineScope(Dispatchers.IO).launch {
-                            try {
-                                val detectedQR = detectQRFromBitmap(bitmap)
-
-                                withContext(Dispatchers.Main) {
-                                  //  logi("QR Detection Result: detectedQR=$detectedQR, lastDetectedQR=$lastDetectedQR")
-                                    
-                                    if (detectedQR != null && detectedQR.isNotEmpty()) {
-                                        // New QR detected
-                                        if (lastDetectedQR != detectedQR) {
-                                            logi("NEW QR DETECTED: $detectedQR")
-                                            lastDetectedQR = detectedQR
-
-                                            // Display QR on mini screen
-                                            logi("Calling displayQROnMiniScreen...")
-                                            try {
-                                                val qrBitmap = base64ToBitmap(detectedQR)
-                                                if (qrBitmap != null) {
-                                                    val displayResult = displayQROnMiniScreen(qrBitmap)
-                                                    logi("displayQROnMiniScreen result: $displayResult")
-                                                } else {
-                                                    logerror("Failed to convert base64 to bitmap for mini screen")
-                                                }
-                                            } catch (e: Exception) {
-                                                logerror("Error displaying QR on mini screen: ${e.message}")
-                                            }
-
-                                            // Call eurekaFunction with detected QR
-                                            try {
-                                                logi("Calling eurekaFunction with QR data...")
-                                                eurekaFunction("qr://detected?qrBase64=$detectedQR&status=1", action)
-                                            } catch (e: Exception) {
-                                                logerror("Error calling eurekaFunction with QR: ${e.message}")
-                                            }
-                                        } else {
-                                         //   logi("Same QR detected, no action needed")
-                                        }
-                                    } else {
-                                      //  logi("No QR detected in current scan")
-                                        // No QR detected - clear mini screen if we had one before
-                                        if (lastDetectedQR != null) {
-                                            logi("QR DISAPPEARED from WebView")
-                                            lastDetectedQR = null
-                                            
-                                            logi("Calling clearMiniScreen...")
-                                            val clearResult = clearMiniScreen()
-                                            logi("clearMiniScreen result: $clearResult")
-
-                                            // Call eurekaFunction to indicate QR disappeared
-                                            try {
-                                             //   logi("Calling eurekaFunction for QR disappearance...")
-                                              //  eurekaFunction("qr://disappeared?status=0", action)
-
-                                            } catch (e: Exception) {
-                                                logerror("Error calling eurekaFunction for QR disappearance: ${e.message}")
-                                            }
-                                        }
-                                        Unit // Explicit Unit to avoid expression context
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                logerror("Error detecting QR from bitmap: ${e.message}")
-                            }
-                        }
-
-                    } catch (e: Exception) {
-                        logerror("Error capturing WebView bitmap: ${e.message}")
-                    }
-
-                    // Schedule next scan
-                    if (isMonitoring) {
-                        qrMonitoringHandler?.postDelayed(this, 1000) // Scan every 1 second
-                    }
-                }
-            }
-
-            // Start monitoring after a short delay to let WebView settle
-            qrMonitoringHandler?.postDelayed(qrMonitoringRunnable, 2000)
-            logi("QR monitoring started for WebView")
-        }
-
-
+        // Create WebView on UI thread - ALWAYS RUN
         if (context is MainActivity) {
             context.runOnUiThread {
-                // Create fullscreen WebView
                 val webView = WebView(context).apply {
+                    // Store reference for HTML scanning
+                    webView2Instance = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -1450,11 +634,11 @@ class AllClasses(private val context: Context
                                     logi("Pattern: $pattern")
                                     
                                     // Call eurekaFunction with the complete URL and action
-                                    try {
-                                        eurekaFunction(url, action)
-                                    } catch (e: Exception) {
-                                        logerror("Error calling eurekaFunction: ${e.message}")
-                                    }
+                                    // try {
+                                    //     eurekaFunction(url, action)
+                                    // } catch (e: Exception) {
+                                    //     logerror("Error calling eurekaFunction: ${e.message}")
+                                    // }
                                 }
                             }
                             
@@ -1468,16 +652,24 @@ class AllClasses(private val context: Context
                                 logi("Page started loading: $currentUrl")
                                 
                                 // Check pattern on page start as well
-                                if (currentUrl.contains(pattern)) {
-                                    logi("Pattern matched on page start: $currentUrl")
+                                // if (currentUrl.contains(pattern)) {
+                                //     logi("Pattern matched on page start: $currentUrl")
                                     
-                                    try {
-                                        eurekaFunction(currentUrl, action)
-                                    } catch (e: Exception) {
-                                        logerror("Error calling eurekaFunction on page start: ${e.message}")
-                                    }
-                                }
+
+                                //     try {
+                                //         eurekaFunction(currentUrl, action)
+                                //     } catch (e: Exception) {
+                                //         logerror("Error calling eurekaFunction on page start: ${e.message}")
+                                //     }
+                                // }
                             }
+                        }
+                        
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            logi("openWebView2 page finished loading: $url")
+                            // Show WebView when content loads
+                            view?.let { showWebView2(it) }
                         }
                         
                         override fun shouldInterceptRequest(
@@ -1488,62 +680,44 @@ class AllClasses(private val context: Context
                                 val url = req.url.toString()
                                 
                                 // Also check network requests for completeness
-                                if (url.contains(pattern)) {
-                                    logi("Pattern matched in network request: $url")
+                                // if (url.contains(pattern)) {
+                                //     logi("Pattern matched in network request: $url")
                                     
-                                    try {
-                                        eurekaFunction(url, action)
-                                    } catch (e: Exception) {
-                                        logerror("Error calling eurekaFunction in network request: ${e.message}")
-                                    }
-                                }
+                                //     try {
+                                //         eurekaFunction(url, action)
+                                //     } catch (e: Exception) {
+                                //         logerror("Error calling eurekaFunction in network request: ${e.message}")
+                                //     }
+                                // }
                             }
                             
                             return super.shouldInterceptRequest(view, request)
                         }
-                        
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            logi("=== PAGE FINISHED LOADING ===")
-                            logi("Page loaded: $url")
-                            logi("isMonitoring: $isMonitoring, view != null: ${view != null}")
-                            
-                            // Start QR monitoring after page loads
-                            if (!isMonitoring && view != null) {
-                                logi("Conditions met, calling startQRMonitoring...")
-                                startQRMonitoring(view)
-                            } else {
-                                logi("Skipping QR monitoring - isMonitoring: $isMonitoring, view: $view")
-                            }
-                        }
                     }
                 }
                 
-                // Get the root view container from MainActivity
+                // Get the root view container
                 val rootView = context.findViewById<ViewGroup>(android.R.id.content)
                 
-                // Add WebView as fullscreen overlay
+                // Add WebView as fullscreen overlay (initially hidden)
+                webView.visibility = android.view.View.GONE
                 rootView.addView(webView)
                 
-                // Start QR monitoring immediately after WebView is added
-                logi("Starting QR monitoring immediately after WebView creation")
-                startQRMonitoring(webView)
+                // Start timer to show WebView
+                startWebView2Timer(webView)
                 
-                // Add touch listener as backup trigger (with additional safety check)
-                webView.setOnTouchListener { _, _ ->
-                    if (!isMonitoring && qrMonitoringHandler == null) {
-                        logi("Touch detected - starting QR monitoring as backup")
-                        startQRMonitoring(webView)
-                    }
-                    false // Don't consume the touch event
-                }
+                // Add JavaScript interface
+                webView.addJavascriptInterface(WebAppInterface(), "Android")
                 
                 // Load the URL
                 webView.loadUrl(text)
-                
-                logi("WebView2 opened fullscreen with URL: $text, monitoring pattern: $pattern")
-                
 
+                   // Start HTML content scanner
+                startHtmlContentScanner()
+                
+                // START QR MONITORING IMMEDIATELY - ALWAYS RUN
+               // startQRMonitoring(webView)
+                //startBase64QRMonitoring(webView)
             }
         }
     }
@@ -1583,72 +757,198 @@ class AllClasses(private val context: Context
     }
     
     /**
+     * Add white margins to left and right of bitmap (10% of width each side)
+     */
+    private fun addWhiteMarginLeftAndRight(bitmap: Bitmap): Bitmap {
+        val originalWidth = bitmap.width
+        val originalHeight = bitmap.height
+        
+        // Calculate margin size - 10% of original width for each side
+        val marginWidth = (originalWidth * 0.1f).toInt()
+        
+        // Create new bitmap with left and right margins
+        val newWidth = originalWidth + (marginWidth * 2)
+        val newHeight = originalHeight
+        
+        val bitmapWithMargins = Bitmap.createBitmap(newWidth, newHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmapWithMargins)
+        
+        // Fill with white background
+        val paint = Paint()
+        paint.color = Color.WHITE
+        canvas.drawRect(0f, 0f, newWidth.toFloat(), newHeight.toFloat(), paint)
+        
+        // Draw original bitmap in center horizontally
+        canvas.drawBitmap(bitmap, marginWidth.toFloat(), 0f, null)
+        
+        logi("Added white side margins: ${originalWidth}x${originalHeight} -> ${newWidth}x${newHeight}")
+        return bitmapWithMargins
+    }
+    
+    /**
+     * Start timer to show WebView2
+     * @param webView The WebView to show
+     * @param delayMs Delay in milliseconds before showing WebView
+     */
+    private fun startWebView2Timer(webView: WebView, delayMs: Long = 10000) {
+        webView2VisibilityHandler.postDelayed({
+            showWebView2(webView)
+        }, delayMs)
+    }
+    
+    /**
+     * Show logo on small screen for readability
+     */
+    fun showLogo() {
+        if (GlobalBlock) {
+
+            showToast("QR will survive LogoCall with GlobalBlock")
+            return
+        }
+        
+        try {
+            val javaSmallScreen = SmallScreen(UniversalioApplication.getContext())
+            val logoResult = javaSmallScreen.displayLogo()
+            //logi("showLogo() result: $logoResult")
+          //  showToast("Logo displayed")
+        } catch (e: Exception) {
+          //  logerror("Error showing logo: ${e.message}")
+            showToast("Error showing logo: ${e.message}")
+        }
+    }
+
+    /**
+     * Show WebView2 if not already visible - ALWAYS RUN ON UI THREAD
+     */
+    private fun showWebView2(webView: WebView) {
+        if (!webView2Visible) {
+            webView2Visible = true
+            if (context is MainActivity) {
+                context.runOnUiThread {
+                    webView.visibility = android.view.View.VISIBLE
+                    logi("openWebView2 WebView made visible")
+                }
+            }
+        }
+    }
+
+    /**
      * Function called when a GET operation matching the pattern is detected
      * @param completeCall The complete GET operation URL
      * @param action The action parameter
      */
-    private fun eurekaFunction(completeCall: String, action: String) {
-        logi("eurekaFunction called - Complete call: $completeCall, Action: $action")
+    // private fun eurekaFunction(completeCall: String, action: String) {
+    //     logi("eurekaFunction called - Complete call: $completeCall, Action: $action")
         
-        try {
-            // Parse URL to extract parameters
-            val url = URL(completeCall)
-            val query = url.query
+    //     try {
+    //         // Parse URL to extract parameters
+    //         val url = URL(completeCall)
+    //         val query = url.query
             
-            if (query != null) {
-                // Parse query parameters
-                val params = query.split("&").associate { param ->
-                    val parts = param.split("=", limit = 2)
-                    if (parts.size == 2) {
-                        parts[0] to URLDecoder.decode(parts[1], "UTF-8")
-                    } else {
-                        parts[0] to ""
-                    }
-                }
+    //         if (query != null) {
+    //             // Parse query parameters
+    //             val params = query.split("&").associate { param ->
+    //                 val parts = param.split("=", limit = 2)
+    //                 if (parts.size == 2) {
+    //                     parts[0] to URLDecoder.decode(parts[1], "UTF-8")
+    //                 } else {
+    //                     parts[0] to ""
+    //                 }
+    //             }
                 
-                // Extract qrBase64 and status parameters
-                val base64qr = params["qrBase64"] ?: ""
-                val status = params["status"] ?: ""
+    //             // Extract qrBase64 and status parameters
+    //             val base64qr = params["qrBase64"] ?: ""
+    //             val status = params["status"] ?: ""
                 
-                logi("Extracted qrBase64: ${base64qr.take(50)}...") // Log first 50 chars
-                logi("Extracted status: $status")
+    //             logi("Extracted qrBase64: ${base64qr.take(50)}...") // Log first 50 chars
+    //             logi("Extracted status: $status")
                 
-                // Send to JavaScript
-                //toJS("pos.got/$completeCall")
+    //             // Send to JavaScript
+    //             //toJS("pos.got/$completeCall")
 
-                // Handle QR display based on status
-                if (status == "1") {
-                    // Display QR on mini screen
-                    try {
-                        val qrBitmap = base64ToBitmap(base64qr)
-                        if (qrBitmap != null) {
-                            displayQROnMiniScreen(qrBitmap)
-                        } else {
-                            logerror("Failed to convert base64 to bitmap for mini screen")
-                        }
-                    } catch (e: Exception) {
-                        logerror("Error displaying QR on mini screen: ${e.message}")
-                    }
-                } else if (status == "0") {
-                    // Hide/clear QR from mini screen
-                    clearMiniScreen()
-                }
+    //             // Handle QR display based on status
+    //             if (status == "1") {
+    //                 // Display QR on mini screen
+    //                 try {
+    //                     // Use Java implementation to generate and display QR directly from text
+    //                     val javaSmallScreen = SmallScreen(UniversalioApplication.getContext())
+    //                     val displayResult = javaSmallScreen.generateAndDisplayQR(base64qr)
+    //                     logi("Java generateAndDisplayQR result: $displayResult")
+    //                 } catch (e: Exception) {
+    //                     logerror("Error displaying QR on mini screen: ${e.message}")
+    //                 }
+    //             } else if (status == "0") {
+    //                 // Only clear QR if GlobalBlock allows it
+    //                 if (!GlobalBlock) {
+    //                     // Hide/clear QR from mini screen and show logo again
+    //                     showLogo()
+    //                 } else {
+    //                     showToast("QR clear blocked by GlobalBlock - QR protected")
+    //                 }
+    //             }
                 
-                showToast("QR Data: $status")
-            } else {
-                logi("No query parameters found in URL")
-                //toJS("pos.got/$completeCall")
-                showToast("QR showing: $action")
+    //             showToast("QR Data: $status")
+    //         } else {
+    //             logi("No query parameters found in URL")
+    //             //toJS("pos.got/$completeCall")
+    //             showToast("QR showing: $action")
+    //         }
+            
+    //     } catch (e: Exception) {
+    //         logerror("Error parsing URL parameters: ${e.message}")
+    //         //toJS("pos.got/$completeCall")
+    //         showToast("QR showing: $action")
+    //     }
+    // }
+    
+    private fun startUsingSmallDisplay() {
+        logi("startUsingSmallDisplay called")
+    }
+    
+    fun setGlobalBlock(value: Boolean) {
+        GlobalBlock = value
+    }
+    
+    
+    // private fun eurekaFunction(data: String) {
+    //     logi("eurekaFunction called with: $data")
+    // }
+    
+    private fun startHtmlContentScanner() {
+        val handler = Handler(Looper.getMainLooper())
+        val scanRunnable = object : Runnable {
+            override fun run() {
+                scanHtmlForPagadoCorrectamente()
+                handler.postDelayed(this, 500) // Check every 500ms
+            }
+        }
+        handler.post(scanRunnable)
+    }
+    
+    private fun scanHtmlForPagadoCorrectamente() {
+        try {
+            if (!okToScan) {
+                return // Stop scanning if okToScan is false
             }
             
+            if (context is MainActivity && webView2Instance != null) {
+                webView2Instance?.evaluateJavascript(
+                    "(function() { return document.documentElement.outerHTML; })();"
+                ) { html ->
+                    val decodedHtml = html?.replace("\\", "")?.removeSurrounding("\"") ?: ""
+                    if (decodedHtml.contains("confirmado correctamente")) {
+                        logi("Found 'confirmado correctamente' in HTML content")
+                        GlobalBlock=false
+                        showLogo()
+                    }
+                }
+            }
         } catch (e: Exception) {
-            logerror("Error parsing URL parameters: ${e.message}")
-            //toJS("pos.got/$completeCall")
-            showToast("QR showing: $action")
+            logerror("Error scanning HTML content: ${e.message}")
         }
     }
 
 }
 
 
-// end v8888..............  .... .... .... ....
+// end v8888.8888.8888.8888.vEureka9 phpJS next v3ok!

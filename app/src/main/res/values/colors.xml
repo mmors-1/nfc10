@@ -64,4 +64,5 @@
     <color name="disable">#98a4a4</color>
     <color name="theme">#1D9F9A</color>
     <color name="ic_launcher_background">#1C9F32</color>
+    <color name="splash_background_color">#013E77</color>
 </resources>
